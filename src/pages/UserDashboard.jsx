@@ -7,11 +7,13 @@ function UserDashboard() {
   const [services, setServices] = useState([]);
   const [entries, setEntries] = useState([]);
   const [notifications, setNotifications] = useState([]);
+  const [recommendation, setRecommendation] = useState(null);
   const [error, setError] = useState("");
   const user = getCurrentUser();
   const userId = user?.id;
   useEffect(() => {
     api("/services").then(({ services: items }) => setServices(items)).catch((reason) => setError(reason.message));
+    api('/recommendations').then(({ recommendation: item }) => setRecommendation(item)).catch((reason) => setError(reason.message));
     if (userId) {
       api(`/queue/mine?${query({ userId })}`).then(({ entries: items }) => setEntries(items)).catch((reason) => setError(reason.message));
       api(`/notifications?${query({ userId })}`).then(({ notifications: items }) => setNotifications(items)).catch((reason) => setError(reason.message));
@@ -26,6 +28,7 @@ function UserDashboard() {
     </header>
     {error && <p className="error-banner" role="alert">{error}</p>}
 
+    {recommendation && <section className="active-queue-panel" aria-label="Smart service recommendation"><div><span className="eyebrow">SMART SUGGESTION</span><h2>Consider {recommendation.serviceName}</h2><p>Estimated wait is about {recommendation.estimatedWait} minutes based on {recommendation.basis}. {recommendation.historicalSamples >= 3 ? `Based on ${recommendation.historicalSamples} completed visits.` : 'More completed visits will improve this estimate.'}</p></div><Link className="primary-link" to="/join-queue">Compare and join <span>→</span></Link></section>}
     <section className="section-heading"><div><span className="eyebrow">UML · USER WORKFLOW</span><h2>Your QueueSmart workspace</h2></div><span className="section-caption">A clear path from service to your turn</span></section>
     <section className="workflow-board user-workflow">
       <article className="workflow-node actor-node user-actor"><span className="node-kicker">ACTOR</span><div className="actor-avatar user-avatar">U</div><h3>Customer / Student</h3><p>Signed-in user</p></article>

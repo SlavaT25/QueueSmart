@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import Navbar from "../components/Navbar";
-import { api } from "../api";
+import { api, downloadCsv } from "../api";
 
 function AdminDashboard() {
   const [services, setServices] = useState([]);
   const [error, setError] = useState("");
+  const [reportMessage, setReportMessage] = useState("");
   const load = useCallback(() => api("/services").then(({ services: list }) => setServices(list)).catch((reason) => setError(reason.message)), []);
   useEffect(() => { load(); }, [load]);
   const activeCount = services.reduce((sum, service) => sum + service.queueLength, 0);
   const openCount = services.filter((service) => service.open).length;
+
+  const exportReport = async () => {
+    setReportMessage('');
+    try { await downloadCsv('/admin/reports.csv', 'queuesmart-report.csv'); setReportMessage('Report downloaded.'); }
+    catch (reason) { setError(reason.message); }
+  };
 
   const toggleQueue = async (service) => {
     setError("");
@@ -49,6 +56,7 @@ function AdminDashboard() {
       </div>
     </section>
 
+    <section className="section-heading service-heading"><div><span className="eyebrow">REPORTING</span><h2>Queue activity report</h2><p>Export user participation and service wait-time statistics.</p></div><div><button className="primary-link" type="button" onClick={exportReport}>Download CSV report</button>{reportMessage && <p role="status">{reportMessage}</p>}</div></section>
     <section className="section-heading service-heading"><div><span className="eyebrow">LIVE OVERVIEW</span><h2>Service queues</h2></div><Link to="/admin/services" className="text-link">Manage all services <span>→</span></Link></section>
     <section className="service-grid" aria-label="Service queue overview">
       {services.map((service) => <article className="service-card" key={service.id}>
