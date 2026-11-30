@@ -14,4 +14,17 @@ export async function api(path, options = {}) {
   if (!response.ok) throw new Error(payload.error || 'Request failed.');
   return payload;
 }
+export async function downloadCsv(path, filename) {
+  const user = getCurrentUser();
+  const response = await fetch(`${API_BASE}${path}`, { headers: user?.id ? { 'X-User-Id': user.id } : {} });
+  if (!response.ok) {
+    let message = 'Could not download the report.';
+    try { message = (await response.json()).error || message; } catch { /* keep fallback message */ }
+    throw new Error(message);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url; link.download = filename; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 export const query = (params) => new URLSearchParams(params).toString();
