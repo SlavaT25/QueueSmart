@@ -14,6 +14,25 @@ const json = (res, status, body) => {
   res.end(JSON.stringify(body));
 };
 
+function csvCell(value) {
+  let text = value instanceof Date ? value.toISOString() : value == null ? '' : String(value);
+  if (/^[=+@\-]/.test(text)) text = `'${text}`;
+  return `"${text.replaceAll('\"', '\"\"')}"`;
+}
+
+function reportCsv({ summaries, participation }) {
+  const columns = ['Record Type', 'User Name', 'Email', 'Service', 'Service Description', 'Expected Duration (min)', 'Priority', 'Status', 'Queue Position', 'Joined At', 'Completed/Left At', 'Actual Wait (min)', 'Total Queue Activity', 'Users Served', 'Current Waiting', 'Average Wait (min)'];
+  const rows = [columns];
+  for (const item of summaries) rows.push(['Service summary', '', '', item.serviceName, item.serviceDescription, item.expectedDuration, item.priority, '', '', '', '', '', item.totalActivity, item.usersServed, item.currentlyWaiting, item.averageWaitMinutes]);
+  for (const item of participation) rows.push(['Participation', item.userName, item.email, item.serviceName, item.serviceDescription, item.expectedDuration, item.priority, item.status, item.position, item.joinedAt, item.completedAt, item.waitMinutes, '', '', '', '']);
+  return rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+}
+
+function csv(res, content) {
+  res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="queuesmart-report.csv"', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, X-User-Id', 'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS' });
+  res.end(content);
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let data = '';
@@ -45,6 +64,11 @@ export const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/auth/register') return json(res, 201, { user: await store.register(await readBody(req)) });
     if (req.method === 'POST' && url.pathname === '/api/auth/login') return json(res, 200, { user: await store.login(await readBody(req)) });
     if (req.method === 'GET' && url.pathname === '/api/services') return json(res, 200, { services: await store.listServices() });
+    if (req.method === 'GET' && url.pathname === '/api/recommendations') return json(res, 200, { recommendation: await store.recommendations() });
+    if (req.method === 'GET' && url.pathname === '/api/admin/reports.csv') {
+      await requireAdmin(req);
+      return csv(res, reportCsv(await store.reportData()));
+    }
     if (req.method === 'POST' && url.pathname === '/api/services') {
       await requireAdmin(req);
       return json(res, 201, { service: await store.saveService(await readBody(req)) });
