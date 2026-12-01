@@ -12,7 +12,12 @@ function same(left, right) {
 }
 
 function matches(document, filter) {
-  return Object.entries(filter).every(([key, value]) => same(document[key], value));
+  return Object.entries(filter).every(([key, value]) => {
+    if (value && typeof value === 'object' && '$exists' in value) {
+      return (key in document) === value.$exists;
+    }
+    return same(document[key], value);
+  });
 }
 
 class FakeCollection {
@@ -76,7 +81,13 @@ function request(method, url, body, headers = {}) {
     req.method = method; req.url = url; req.headers = { host: 'localhost', ...headers };
     const res = {
       writeHead(status, responseHeaders) { this.statusCode = status; this.headers = responseHeaders; },
-      end(payload) { resolve({ status: this.statusCode, body: payload ? JSON.parse(payload) : {} }); },
+      end(payload) {
+        const contentType = this.headers?.['Content-Type'] || '';
+        const body = payload
+          ? contentType.includes('application/json') ? JSON.parse(payload) : payload
+          : {};
+        resolve({ status: this.statusCode, headers: this.headers, body });
+      },
     };
     server.listeners('request')[0](req, res);
   });
@@ -166,6 +177,76 @@ test('HTTP routes return JSON, connect registration and service reads, and enfor
   const services = await request('GET', '/api/services');
   assert.equal(services.status, 200);
   assert.equal(services.body.services.length, 3);
+  const recommendations = await request('GET', '/api/recommendations');
+  assert.equal(recommendations.status, 200);
+  assert.ok(recommendations.body.recommendation);
   const denied = await request('GET', '/api/queue?serviceId=advising', undefined, { 'x-user-id': registered.body.user.id });
   assert.equal(denied.status, 403);
 });
+
+test('reports include queue participation and service statistics', async () => {
+  const user = await store.register({ name: 'Report User', email: 'report@example.com', password: 'password123' });
+  const service = (await store.listServices()).find((item) => item.name === 'Advising');
+
+  await store.joinQueue({ userId: user.id, serviceId: service.id });
+  await store.serveNext(service.id);
+
+  const report = await store.reportData();
+  const participation = report.participation.find((item) => item.email === user.email);
+  const summary = report.summaries.find((item) => item.serviceName === service.name);
+
+  assert.equal(participation.status, 'served');
+  assert.equal(summary.usersServed, 1);
+  assert.equal(typeof summary.averageWaitMinutes, 'number');
+});
+
+test('recommendations choose the shortest expected wait when history is limited', async () => {
+  const services = await store.listServices();
+
+  for (let index = 0; index < services.length; index += 1) {
+    const user = await store.register({ name: `Recommendation User ${index}`, email: `recommend${index}@example.com`, password: 'password123' });
+    await store.joinQueue({ userId: user.id, serviceId: services[index].id });
+  }
+
+  const recommendation = await store.recommendations();
+
+  assert.equal(recommendation.serviceName, 'Technical Support');
+  assert.equal(recommendation.historicalSamples, 0);
+  assert.match(recommendation.basis, /expected service duration/);
+});
+
+test('recommendations use completed queue history when enough samples exist', async () => {
+  const services = await store.listServices();
+  const service = services.find((item) => item.name === 'Advising');
+
+  for (const other of services.filter((item) => item.id !== service.id)) {
+    await store.setServiceOpen(other.id, false);
+  }
+
+  for (let number = 1; number <= 3; number += 1) {
+    const user = await store.register({ name: `History User ${number}`, email: `history${number}@example.com`, password: 'password123' });
+    await store.joinQueue({ userId: user.id, serviceId: service.id });
+    await store.serveNext(service.id);
+  }
+
+  const recommendation = await store.recommendations();
+
+  assert.equal(recommendation.serviceId, service.id);
+  assert.equal(recommendation.historicalSamples, 3);
+  assert.match(recommendation.basis, /historical/);
+});
+
+test('CSV report endpoint requires an administrator and returns CSV to admins', async () => {
+  const user = await store.register({ name: 'Regular User', email: 'regular@example.com', password: 'password123' });
+  await store.seedAdministrator({ name: 'Report Admin', email: 'report-admin@example.com', password: 'password123' });
+  const admin = await store.login({ email: 'report-admin@example.com', password: 'password123' });
+
+  const denied = await request('GET', '/api/admin/reports.csv', undefined, { 'x-user-id': user.id });
+  assert.equal(denied.status, 403);
+
+  const allowed = await request('GET', '/api/admin/reports.csv', undefined, { 'x-user-id': admin.id });
+  assert.equal(allowed.status, 200);
+  assert.match(allowed.headers['Content-Type'], /text\/csv/);
+  assert.match(allowed.body, /Service summary/);
+});
+
